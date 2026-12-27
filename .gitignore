@@ -1,0 +1,8 @@
+.venv/
+models/
+tools/
+mod/build/
+mod/.gradle/
+__pycache__/
+*.gguf
+read this before working.txt
