@@ -673,7 +673,7 @@ The supervisor never reads or edits characters' thoughts and never decides their
 | **Default, everything** (rulers, council, supervisor, summaries) | **1-bit Bonsai 4B** (PrismML) | 0.9–1.2 GB running | One shared instance, fair: every character uses the same brain |
 | **Fallback** | **Ternary Bonsai 1.7B** | 0.7–0.9 GB running | If 4B is too slow or memory is too tight |
 
-Runner: Ollama, LM Studio, or PrismML's llama.cpp fork, exposing an OpenAI-compatible HTTP API on `localhost`. Settings: context ≤ 3,072 tokens, q8 KV cache, thinking mode off, at most 6 threads.
+Runner: PrismML's llama.cpp fork (prebuilt Windows x64 CPU release, b12397, no build tools needed), exposing an OpenAI-compatible HTTP API on `localhost`. Measured on the target machine with a one-word prompt: 1-bit Bonsai 4B generated 29.6 tokens/s (prompt 45.2 t/s) and Ternary 1.7B generated 32.7 tokens/s (prompt 118.6 t/s), so the fallback saves RAM more than time. Realistic 1,200-token prompts are measured in M0. Settings: context ≤ 3,072 tokens, q8 KV cache, thinking mode off, at most 6 threads.
 
 **The gateway is the single choke point** for all model calls. It routes by call type, enforces deadlines, validates every output against a JSON schema (retry once, then fallback chain), retries refusals once with a firmer in-character prompt, and logs tokens, latency, wait time, and outcome per call. The endpoint is a config value, so a cloud API can be swapped in later without code changes.
 
@@ -864,6 +864,8 @@ design:
 | Loader | **Fabric** | Hosts our mod and the performance mods |
 | Mod jars (exactly five) | **Fabric API**, **Sodium**, **FerriteCore**, **ModernFix-mVUS**, **Throne of Blocks** | Fabric API: official library our mod depends on (events, networking), no gameplay. Sodium: rendering and CPU. FerriteCore and ModernFix-mVUS: RAM. The original ModernFix has no 26.3 build, so we use the community fork ModernFix-mVUS (Fabric 26.3, Modrinth); switch back if the original adds 26.3. Never install both. Download only from Modrinth or the official GitHub |
 | Launcher | TLauncher, version **Fabric 26.3**, offline nickname | Memory slider **must be typed to 2560 MB**: it defaulted to ~10.7 GB, which pushed system RAM to 15 GB. Always launch Fabric 26.3, never plain Release 26.3 (mods only load on Fabric) |
+| Mod install (option A) | One shared `%AppData%\.minecraft`. Our mod jar is **only in `mods` while the project runs** | The owner plays normal Minecraft in the same folder (villagers must stay vanilla, no trust scores). `scripts/run-project` copies the jar in, starts the model runner, brain and dashboard, and **removes the jar again on exit**. On startup it also deletes any jar left by a crash and prints MOD ON or MOD OFF. The mod itself stays **inert outside the project world** as a second safety net. Sodium, FerriteCore, ModernFix-mVUS, and Fabric API stay shared. Never open the project world without the mod, or another world with it |
+| One game at a time | The project world only runs while its Minecraft window is open | Closing it saves and pauses the world; reopening resumes. A second Minecraft would add 2.5–3 GB RAM and compete for CPU and the bridge, so it is not supported. For development, `gradlew runClient` starts an isolated test copy inside `mod/` |
 | Game memory | `-Xmx2560M`, G1GC (the game uses the launcher's Java; JDK 25 is for building our mod) | Fits the 2.8 GB cap |
 | View distance | **29** (owner's choice) | Wide views for big cities. If it stutters or runs out of memory, lower it first (to about 20, then 16) |
 | Simulation distance | **12** for now | Everything inside it keeps ticking. If workers and the model compete for CPU, lower it to about 8 |
@@ -901,8 +903,14 @@ throne-of-blocks/
 ├── shared/                 # JSON Schemas: bridge messages, ruler steps, actions
 ├── config/                 # tuning YAML files
 ├── bench/                  # model benchmark scripts
-└── docs/
+├── scripts/                # run-project (enable mod, start everything, disable mod), fetch-models
+├── models/                 # .gguf model files (local only, not on GitHub)
+├── tools/llama/            # PrismML llama.cpp prebuilt (local only, not on GitHub)
+├── requirements.txt        # Python packages
+└── docs/                   # setup guide, inspiration pictures
 ```
+
+**Where things live.** Only code and docs go to GitHub. `models/`, `tools/`, `.venv/`, `mod/build/`, `mod/.gradle/`, `mod/run/`, and `*.gguf` are in `.gitignore`. Minecraft itself stays in the owner's normal `%AppData%\.minecraft` and Gradle's cache stays in `~/.gradle`, both outside the repo. `mod/` started from the Fabric example mod template (its own Git history removed). A fresh clone is set up by following the setup guide and running `scripts/fetch-models`; the built mod jar can be published on GitHub Releases. The project has no license yet (all rights reserved by default); a license such as MIT or Apache-2.0 would be needed for outside contributions.
 
 ## 24. Roadmap
 
@@ -973,6 +981,7 @@ Each milestone is demoable on its own. M2 is already a showable demo.
 - **Survival basics live in code** for every character; the model never has to remember to place a torch.
 - **Stockpile and world always agree:** real drops, per-block re-check, provisional off-screen credit, nothing mined is wasted.
 - **The economy is emergent:** no coded prices; the value table is for the power score only.
+- **The owner's normal Minecraft stays untouched.** The mod jar exists in `mods` only while the project runs (see the Mod install row in section 22); never write code that leaves it installed or acts outside the project world.
 - **If the brain or model crashes,** the game keeps running on code policies and resyncs on reconnect.
 - **The owner only watches** (spectator + dashboard); there is no player dynasty.
 - **The bridge listens on localhost only.**
