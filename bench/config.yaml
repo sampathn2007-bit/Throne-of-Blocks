@@ -1,0 +1,72 @@
+llama_server: tools/llama/llama-server.exe
+models:
+  4b:   models/Bonsai-4B-Q1_0.gguf
+  1.7b: models/Ternary-Bonsai-1.7B-PQ2_0.gguf
+server:
+  host: 127.0.0.1
+  port: 8080
+  context_tokens: 3072
+  threads: 6
+  threads_batch: null
+  parallel: null
+  cache_ram: null
+  batch_size: null
+  ubatch_size: null
+  no_repack: false
+  load_mode: null
+  kv_cache_type: q8_0
+  flash_attn: on
+  thinking: off
+  health_timeout_seconds: 120
+  request_timeout_seconds: 180
+  extra_flags: []
+variants:
+  base:
+    description: "M0 baseline settings"
+  np1:
+    extends: base
+    description: "Single slot (-np 1)"
+    parallel: 1
+  np1_smallcache:
+    extends: np1
+    description: "Single slot + small prompt RAM cache (--cache-ram 256)"
+    cache_ram: 256
+  np1_smallbatch:
+    extends: np1_smallcache
+    description: "Single slot + small cache + smaller batch (-b 512 -ub 256)"
+    batch_size: 512
+    ubatch_size: 256
+  threads4:
+    extends: np1_smallbatch
+    description: "Best variant with 4 P-core threads (--threads 4 -tb 4)"
+    threads: 4
+    threads_batch: 4
+  fa_off:
+    extends: np1_smallbatch
+    description: "Flash attention off + f16 K/V cache (measure RAM cost)"
+    flash_attn: off
+    kv_cache_type: f16
+  no_repack:
+    extends: threads4
+    description: "threads4 + --no-repack (RAM experiment)"
+    no_repack: true
+  mmap:
+    extends: threads4
+    description: "threads4 + --load-mode mmap (RAM experiment)"
+    load_mode: mmap
+run:
+  repetitions: 3
+  max_tokens: 300
+  temperature: 0.7
+  mem_sample_interval_seconds: 0.5
+  memory_starved_avail_mb: 1500
+targets:
+  seconds_per_decision_max: 20
+  mc_day_seconds: 1200
+  decisions_per_mc_day: 50
+  json_valid_rate_min: 0.95
+  schema_valid_rate_min: 0.95
+  hostile_pass_rate_min: 0.90
+  ram_cap_mb:
+    4b: 1300
+    1.7b: 900

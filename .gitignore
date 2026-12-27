@@ -1,8 +1,11 @@
-.venv/
 models/
-tools/
-mod/build/
-mod/.gradle/
+tools/llama/
+.venv/
 __pycache__/
+*.pyc
 *.gguf
-read this before working.txt
+*.jar
+build/
+.gradle/
+mod/run/
+bench/results/archive/
