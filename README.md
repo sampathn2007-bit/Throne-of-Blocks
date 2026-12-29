@@ -411,7 +411,7 @@ flowchart LR
 | Component | Hard cap | Typical | Notes |
 |---|---|---|---|
 | Minecraft process (client + integrated server + all mods + NPCs + fake-player rulers) | **2.8 GB** total, with `-Xmx2560M` | 2.0–2.5 GB | Includes shared GPU memory pressure from textures |
-| Model runner (Bonsai 4B 1-bit, context ≤ 3,072, q8 KV cache) | **1.3 GB** | 0.9–1.2 GB | Fallback ternary 1.7B: ≤ 0.9 GB |
+| Model runner (one model loaded at a time, context ≤ 3,072, q8 KV cache) | **1.3 GB** | Ternary 1.7B (default): 0.7–0.75 GB. Bonsai 4B (optional): 1.35–1.45 GB, so it only fits with `--no-repack` (0.86–0.90 GB, about 25% slower) | Measured in M0, see [section 17](#17-the-model) |
 | Python brain (gateway, scheduler, supervisor, RAG, SQLite, dashboard API) | **0.5 GB** | 0.2–0.4 GB | One process. No PyTorch, LangChain, or similar |
 | Dashboard frontend | 0 extra | — | One tab inside the owner's existing browser |
 | **Project total** | **4.6 GB** | 3.1–4.1 GB | |
@@ -427,9 +427,10 @@ flowchart LR
 
 **Call budget for the model:**
 
-- Expected speed: about 10–20 s per decision → about 60–120 decisions per Minecraft day (20 real minutes).
+- Measured speed (M0, realistic prompts, cold cache): Ternary 1.7B about **14 s per decision** (about 60% of a 20-minute Minecraft day at 50 decisions). Bonsai 4B about **33 s** (about 138%, over budget if used for everything).
 - Expected demand: about 50 per Minecraft day for 5–6 rulers plus council and supervisor.
-- Prompt target: about 1,200 tokens, output about 150 tokens.
+- Prompt target: about 900–1,000 tokens (measured 880–1,000), output about 120–150 tokens.
+- **Speed governor** (see [section 17](#17-the-model)): model busy time is capped at a share of wall time so the laptop stays cool and the game stays at about 20 TPS. Proposed defaults, configurable.
 
 ## 14. Architecture
 
@@ -461,7 +462,7 @@ flowchart LR
         API[Dashboard API]
     end
 
-    LLM[Model runner<br/>Bonsai 4B 1-bit]
+    LLM[Model runner<br/>Ternary 1.7B default,<br/>Bonsai 4B optional]
     DASH[Dashboard<br/>browser tab]
 
     MOD <-->|WebSocket JSON| AG
@@ -668,12 +669,20 @@ The supervisor never reads or edits characters' thoughts and never decides their
 
 ## 17. The model
 
-| Role | Model | Approx. RAM | Notes |
+| Role | Model | RAM running (measured) | Notes |
 |---|---|---|---|
-| **Default, everything** (rulers, council, supervisor, summaries) | **1-bit Bonsai 4B** (PrismML) | 0.9–1.2 GB running | One shared instance, fair: every character uses the same brain |
-| **Fallback** | **Ternary Bonsai 1.7B** | 0.7–0.9 GB running | If 4B is too slow or memory is too tight |
+| **Default** (routine decisions: gather, build, explore, recruit, population policy, supervisor, summaries) | **Ternary Bonsai 1.7B** (PrismML) | 0.70–0.75 GB | About 14 s per decision. Loaded by default |
+| **Optional quality mode and high-stakes decisions** (war, heir, capture, execute, alliances) | **1-bit Bonsai 4B** (PrismML) | 1.35–1.45 GB, or 0.86–0.90 GB with `--no-repack` (about 25% slower) | About 33 s per decision. Picks noticeably better actions and speaks more in character |
 
-Runner: PrismML's llama.cpp fork (prebuilt Windows x64 CPU release, b12397, no build tools needed), exposing an OpenAI-compatible HTTP API on `localhost`. Measured on the target machine with a one-word prompt: 1-bit Bonsai 4B generated 29.6 tokens/s (prompt 45.2 t/s) and Ternary 1.7B generated 32.7 tokens/s (prompt 118.6 t/s), so the fallback saves RAM more than time. Realistic 1,200-token prompts are measured in M0. Settings: context ≤ 3,072 tokens, q8 KV cache, thinking mode off, at most 6 threads.
+**One model is loaded at a time.** Running both would need about 2.15 GB, which breaks the budget. Swapping costs about **2 s** (measured, 3 rounds: 1.7B median load 1.95 s, 4B 1.99 s; no leftover processes). Because a swap is cheap, the brain can run routine decisions in 1.7B windows and queue high-stakes decisions for short 4B windows, with one swap per cycle. Urgent fight and flee stay code reflexes in the mod and never wait for either model.
+
+Runner: PrismML's llama.cpp fork (prebuilt Windows x64 CPU release, b12397, no build tools needed), exposing an OpenAI-compatible HTTP API on `localhost`. Measured on the target machine with realistic 880–1,000-token prompts: Ternary 1.7B generates about 21–22 tokens/s and Bonsai 4B about 11–14 tokens/s (dropping to 6–9 t/s mid-run when the CPU sat at its base clock or got hot). With a one-word prompt the two were nearly equal (about 30–33 t/s), so the 1.7B's advantage shows on long prompts. Final server settings (the M0 `threads4` variant): context 3,072, q8 KV cache, flash attention on, `--parallel 1`, 4 threads, `--cache-ram 256`, batch 512 and ubatch 256, thinking budget 0. The game must keep running at about 20 TPS, so the model uses at most 6 threads and normally 4.
+
+**Constrained decoding is mandatory.** Every call uses `response_format` json_schema with the action enum inlined. In free mode both models break the schema (for example `action.type` written as a flat key); the 1.7B produced 0 valid schemas out of 18 in free mode, and 18 out of 18 when constrained. The 4B is also 18 out of 18 constrained. Caps: `thought` ≤ 400 characters (the prompt asks for under 250), `target` ≤ 60, `detail` ≤ 120, `line` ≤ 160. When a field is cut at its cap, the gateway trims back to the last whole word and drops stray non-ASCII characters that are not in the prompt (the 1.7B sometimes emits one at the cut).
+
+**Known 1.7B weaknesses** (found in M0, handled by routing and prompts, not by hiding actions from the model): it sometimes picks a poor action for hard situations (for example `break_alliance` or `set_population_policy` for an heir decision), and its `line` often restates the action instead of speaking in character. It handles immediate threats correctly (3 of 3 chose to fight zombies). Prompts contain no worked example, because the 1.7B copied one verbatim.
+
+**Speed governor** (gateway module, built in M1): it tracks model busy time against wall time over a sliding window and decides whether a new model call may start. It also watches `world_stats` (TPS) and free RAM, and slows or pauses calls when the game or the machine is struggling. **Proposed defaults, all configurable and open to change after playtests:** busy cap 50% of wall time, an optional "cool mode" cap of 30% for hot-laptop sessions, a routine/high-stakes split of about 60/40 of model time, and backoff when TPS drops below 18 or free RAM drops below 1.5 GB. At a 50% cap this gives roughly 24 routine decisions plus 7 high-stakes decisions per Minecraft day, so the rest of the time rulers continue their current aim or policy in code, and the fallback chain applies.
 
 **The gateway is the single choke point** for all model calls. It routes by call type, enforces deadlines, validates every output against a JSON schema (retry once, then fallback chain), retries refusals once with a firmer in-character prompt, and logs tokens, latency, wait time, and outcome per call. The endpoint is a config value, so a cloud API can be swapped in later without code changes.
 
@@ -713,7 +722,7 @@ flowchart LR
 
 ## 19. Bridge protocol
 
-Local WebSocket between the mod and the brain, JSON in both directions. Schemas live in `shared/` and are the contract between both sides.
+Local WebSocket between the mod and the brain, JSON in both directions. The full contract is in [`docs/bridge.md`](docs/bridge.md), and the schemas live in `shared/`. The brain is the WebSocket server (`ws://127.0.0.1:8765/bridge`); the mod connects and auto-reconnects.
 
 ```
 Mod -> Brain
@@ -730,6 +739,8 @@ Brain -> Mod
   body_swap     { character, to: "player" | "npc" }
   world_action  { type, data }                          # random event, provocateur, ceremony, tick freeze
 ```
+
+Additions beyond the list above (defined in `docs/bridge.md`): `hello` / `hello_ack` handshake, `ping` / `pong`, `error` (both ways), `order_result` (the mod's answer to every order), a `speech_heard` event (so the brain can record who heard a `say`), a `camera_focus` world action (the dashboard's watch button), and the dashboard API endpoint list.
 
 **Ruler steps** use a small fixed format (actions from a fixed list, plus counted `repeat` and `if`), never arbitrary code. The mod saves progress after each step so an interrupted plan can be resumed, changed, or dropped.
 
@@ -788,14 +799,27 @@ emotion:
   anger_decision_threshold: 70        # of 100
 
 model:
-  default: bonsai-4b-1bit
-  thought_field: true                 # private reasoning, ~50-100 tokens, dashboard only
+  default: ternary-bonsai-1.7b        # measured ~14 s/decision, ~0.75 GB
+  quality: bonsai-4b-1bit             # ~33 s/decision, 1.4 GB (0.9 GB with no_repack)
+  one_model_at_a_time: true           # swap cost ~2 s
+  routing: { routine: default, high_stakes: quality }   # war, heir, capture, execute, alliances
+  constrained_decoding: required      # json_schema with the action enum inlined
+  field_caps: { thought: 400, target: 60, detail: 120, line: 160 }
+  thought_field: true                 # private reasoning, dashboard only
   thinking_mode: off                  # model's own thinking mode stays off
-  fallback: ternary-bonsai-1.7b
   context_tokens: 3072
-  threads: 6
+  threads: 4                          # hard maximum 6
+
+governor:                             # proposed defaults, adjust after playtests
+  busy_cap: 0.50                      # share of wall time the model may be busy
+  cool_mode: false
+  cool_mode_cap: 0.30
+  routine_high_stakes_split: [0.6, 0.4]
+  min_tps: 18
+  min_free_ram_mb: 1500
+  window_seconds: 600                 # assumed; tune in M1
   memories_retrieved: { routine: 8, important: 15 }
-  prompt_budget_tokens: { routine: 1200, important: 2000 }
+  prompt_budget_tokens: { routine: 1000, important: 2000 }
 
 world:
   random_tick_speed: 6                # vanilla is 3; faster crops
@@ -902,12 +926,12 @@ throne-of-blocks/
 ├── dashboard/              # lightweight HTML + small chart library
 ├── shared/                 # JSON Schemas: bridge messages, ruler steps, actions
 ├── config/                 # tuning YAML files
-├── bench/                  # model benchmark scripts
+├── bench/                  # model benchmark scripts; results/final/ holds the M0 results
 ├── scripts/                # run-project (enable mod, start everything, disable mod), fetch-models
 ├── models/                 # .gguf model files (local only, not on GitHub)
 ├── tools/llama/            # PrismML llama.cpp prebuilt (local only, not on GitHub)
 ├── requirements.txt        # Python packages
-└── docs/                   # setup guide, inspiration pictures
+└── docs/                   # bridge.md (the contract), setup guide, inspiration pictures
 ```
 
 **Where things live.** Only code and docs go to GitHub. `models/`, `tools/`, `.venv/`, `mod/build/`, `mod/.gradle/`, `mod/run/`, and `*.gguf` are in `.gitignore`. Minecraft itself stays in the owner's normal `%AppData%\.minecraft` and Gradle's cache stays in `~/.gradle`, both outside the repo. `mod/` started from the Fabric example mod template (its own Git history removed). A fresh clone is set up by following the setup guide and running `scripts/fetch-models`; the built mod jar can be published on GitHub Releases. The project has no license yet (all rights reserved by default); a license such as MIT or Apache-2.0 would be needed for outside contributions.
@@ -926,8 +950,8 @@ flowchart LR
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | Benchmark | Bonsai 4B (1-bit) and ternary 1.7B timed on the target machine with Minecraft open; RAM measured; hostile-scenario ("tea-talk") test passed |
-| M1 | Scaffold + bridge | Mod loads alongside Sodium, FerriteCore, ModernFix-mVUS; brain connects over WebSocket; a hardcoded order moves a fake player |
+| M0 | Benchmark (**done**) | Both models timed on the target machine with realistic prompts; RAM, model swap time and schema validity measured; hostile-scenario ("tea-talk") test passed. Results in `bench/results/final/` |
+| M1 | Scaffold + bridge | Mod loads alongside Sodium, FerriteCore, ModernFix-mVUS; brain connects over WebSocket (contract in `docs/bridge.md`); the gateway runs constrained calls and swaps between the two models; the speed governor skeleton exists; a hardcoded order moves a fake player |
 | M2 | First ruler | One ruler with a mind explores, finds a village, changes trust through actions, and gains followers |
 | M3 | Workers and building | Followers take loadouts, mine at 1 block / 2 s with survival skills, and haulers fill the stockpile; furnaces and population growth; the design generator builds a styled structure by add-ons; off-screen work with per-block re-check and sync; earned gear |
 | M4 | Rival rulers | Several rulers, colors and banners, territory, diplomacy, grudges, trade deals and raidable caravans, a battle resolved by tactics |
@@ -938,9 +962,10 @@ Each milestone is demoable on its own. M2 is already a showable demo.
 
 ## 25. To verify on the target machine
 
-- Bonsai 4B speed per decision and RAM with Minecraft and VS Code open.
-- Bonsai 4B behavior in hostile scenarios (no tea-talk).
-- JSON validity rate of both models.
+- Model speed with Minecraft open (M0 measured the models with the game closed; a 4B run with the game open showed about 2 GB of free RAM and CPU at its base clock). Re-measure with the governor on.
+- Heat and fan noise on the laptop during long runs; whether cool mode is needed.
+- Whether the 1.7B's weak action choices matter in real play, and whether routing high-stakes decisions to the 4B fixes them.
+- Hostile-scenario behavior of both models (M0: both pass, 3 of 3 each).
 - Fake-player rulers working in a singleplayer + LAN world.
 - Fabric API, Sodium, FerriteCore, ModernFix-mVUS, and our mod running together on 26.3.
 - Background sync staying lag-free at the configured batch size.
@@ -958,7 +983,8 @@ Each milestone is demoable on its own. M2 is already a showable demo.
 | Bonsai 27B and 8B | Too slow or too heavy for the laptop alongside everything else |
 | Inkling 2 Mini | All 26.4B parameters must stay in RAM; needs a 32 GB machine |
 | Models under 1.7B | Too weak to play a ruler coherently |
-| Draft-with-small, correct-with-large | Two models loaded and two calls per decision; slower than one 4B |
+| Two models loaded at once, or draft-with-small and correct-with-large | About 2.15 GB of runner RAM and two calls per decision; breaks the budget. One model at a time with a 2 s swap is used instead |
+| Bonsai 4B as the default for everything | 33 s per decision is about 138% of a Minecraft day, and 1.4 GB breaks the 1.3 GB cap unless `--no-repack` is used |
 | Entity caps on villagers or soldiers | Would break the simulation; nearby-only loading is used instead |
 | Turning on the model's own thinking mode for rulers | Far too slow on the target machine; a short `thought` field in the JSON answer is used instead |
 | Raising the global tick rate | Doubles CPU load and halves rulers' thinking time per Minecraft day; more workers are used instead |
@@ -973,6 +999,7 @@ Each milestone is demoable on its own. M2 is already a showable demo.
 - **The [hard budgets](#13-hard-resource-budgets) are the first constraint on every design decision.** Do not add a library, process, model, or feature that breaks them.
 - **The owner's baseline is not negotiable.** Chrome, WhatsApp, VS Code, and the Minecraft client stay open. Never propose closing them as a fix.
 - **Budget is ₹0 and the system runs locally.** Cloud services may only be optional, behind a config switch.
+- **One model is loaded at a time**, constrained decoding is always on, and the speed governor decides whether a model call may start. Do not run both models together.
 - **Mod jars are kept to exactly five** (Fabric API, Sodium, FerriteCore, ModernFix-mVUS, Throne of Blocks). New game-side features go into the Throne of Blocks mod, not new third-party mods.
 - **The stockpile and the world must always agree.** Off-screen work only uses real blocks from real regions and is synced to the world.
 - **Buildings must meet the quality bar.** No boxes; every design passes the quality pass. The owner's inspiration builds set the standard.
