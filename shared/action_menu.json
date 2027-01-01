@@ -1,0 +1,27 @@
+{
+  "types": [
+    "wait",
+    "explore",
+    "gather",
+    "build",
+    "recruit",
+    "set_population_policy",
+    "trade_offer",
+    "send_envoy",
+    "propose_alliance",
+    "break_alliance",
+    "declare_war",
+    "raid_village",
+    "defend",
+    "fight",
+    "flee",
+    "capture",
+    "enslave_captives",
+    "free_captives",
+    "execute",
+    "exile",
+    "name_heir",
+    "hold_ceremony",
+    "spy_on"
+  ]
+}

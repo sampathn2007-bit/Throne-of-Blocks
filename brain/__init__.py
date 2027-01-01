@@ -1,0 +1,1 @@
+"""Throne of Blocks brain package (M1 scaffold + bridge)."""

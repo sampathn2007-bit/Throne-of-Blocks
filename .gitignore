@@ -9,3 +9,6 @@ build/
 .gradle/
 mod/run/
 bench/results/archive/
+*.log
+*.sqlite3
+*.sqlite3-*

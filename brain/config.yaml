@@ -1,0 +1,82 @@
+logging:
+  level: INFO
+  file: brain/brain.log
+
+storage:
+  db_path: brain/throne_of_blocks.sqlite3
+  dedup_event_cache_size: 2000
+
+bridge:
+  host: 127.0.0.1
+  port: 8765
+  path: /bridge
+  protocol_version: 1
+  heartbeat_interval_s: 10.0
+  heartbeat_timeout_s: 20.0
+  state_update_min_interval_ms: 1000
+  world_stats_interval_ms: 5000
+  max_message_bytes: 262144
+
+api:
+  host: 127.0.0.1
+  port: 8000
+  default_limit: 50
+  max_limit: 500
+
+runner:
+  llama_server: tools/llama/llama-server.exe
+  default_model: 1.7b
+  models:
+    1.7b: models/Ternary-Bonsai-1.7B-PQ2_0.gguf
+    4b: models/Bonsai-4B-Q1_0.gguf
+  host: 127.0.0.1
+  port: 8080
+  context_tokens: 3072
+  threads: 4
+  threads_batch: 4
+  parallel: 1
+  cache_ram_mib: 256
+  batch_size: 512
+  ubatch_size: 256
+  kv_cache_type: q8_0
+  flash_attn: on
+  reasoning_budget: 0
+  help_timeout_s: 60
+  health_timeout_s: 120
+  log_file: brain/llama_server.log
+
+gateway:
+  temperature: 0.7
+  max_tokens: 300
+  request_timeout_s: 120
+  max_retries: 1
+  caps:
+    thought: 400
+    target: 60
+    detail: 120
+    line: 160
+
+governor:
+  window_seconds: 600
+  busy_cap: 0.50
+  cool_mode_cap: 0.30
+  cool_mode: false
+  min_tps: 18.0
+  min_free_ram_mb: 1500.0
+
+mod_test:
+  project_world_name: throne_of_blocks
+  test_ruler_id: c_1
+  test_ruler_name: TestRuler
+  test_goto_offset_x: 10
+  test_goto_offset_y: 0
+  test_goto_offset_z: 0
+  test_goto_dim: overworld
+  move_speed_blocks_per_tick: 0.25
+  move_timeout_ticks: 400
+  state_update_interval_ms: 2000
+  world_stats_interval_ms: 5000
+  reconnect_initial_ms: 2000
+  reconnect_max_ms: 15000
+  max_orders_per_tick: 8
+  max_event_buffer: 1000
